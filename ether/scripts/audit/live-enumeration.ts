@@ -1,4 +1,4 @@
-import { JsonRpcProvider, Interface, getAddress, id } from "ethers";
+import { JsonRpcProvider, Interface, getAddress, id, keccak256 } from "ethers";
 
 const RPC = process.env.WHITECHAIN_RPC_PROVIDER || "https://rpc.whitechain.io";
 const BRIDGE = getAddress("0x75322502Aef193dab7b18ddD2033fd2450Ef965e");
@@ -174,6 +174,23 @@ async function main() {
     console.log("H2B_SHARED_MAPPER_PAIRS " + JSON.stringify(sharedMapperPairs));
 
     for (const match of matches.filter(m => sharedMapperPairs.some(p => p.proxyA === m.proxy || p.proxyB === m.proxy))) {
+      const implementationCode = await provider.getCode(match.implementation);
+      let addressData: any = null;
+      try {
+        const addressResponse = await fetch(`https://explorer.whitechain.io/api/v2/addresses/${match.proxy}`);
+        if (addressResponse.ok) addressData = await addressResponse.json();
+      } catch {}
+      console.log("H2B_PROXY_ACTIVITY " + JSON.stringify({
+        proxy: match.proxy,
+        implementation: match.implementation,
+        implementationCodeHash: implementationCode === "0x" ? null : keccak256(implementationCode),
+        explorerTxCount: addressData?.transactions_count ?? null,
+        explorerCoinBalance: addressData?.coin_balance ?? null,
+        creationTxHash: addressData?.creation_tx_hash ?? null
+      }));
+    }
+
+    for (const match of matches.filter(m => sharedMapperPairs.some(p => p.proxyA === m.proxy || p.proxyB === m.proxy))) {
       try {
         const contractResponse = await fetch(`https://explorer.whitechain.io/api/v2/smart-contracts/${match.implementation}`);
         if (contractResponse.ok) {
@@ -188,7 +205,7 @@ async function main() {
             sourceHasAddressThis: source.includes("address(this)"),
             sourceHasBlockChainId: source.includes("block.chainid"),
             validateECDSAExcerpt: (() => {
-              const at = source.indexOf("_validateECDSA");
+              const at = source.lastIndexOf("function _validateECDSA");
               return at >= 0 ? source.slice(at, at + 1800) : "not found";
             })()
           }));
