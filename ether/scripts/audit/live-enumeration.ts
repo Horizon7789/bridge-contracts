@@ -1,4 +1,4 @@
-import { JsonRpcProvider, Interface, getAddress } from "ethers";
+import { JsonRpcProvider, Interface, getAddress, id } from "ethers";
 
 const RPC = process.env.WHITECHAIN_RPC_PROVIDER || "https://rpc.whitechain.io";
 const BRIDGE = getAddress("0x75322502Aef193dab7b18ddD2033fd2450Ef965e");
@@ -124,6 +124,70 @@ async function main() {
       } catch {}
     }
     console.log("H2B_BRIDGE_PROXY_CANDIDATES " + JSON.stringify(matches));
+
+    const relayerRole = id("RELAYER_ROLE");
+    const roleGrantedTopic = id("RoleGranted(bytes32,address,address)");
+    const roleMembers = new Map<string, string[]>();
+    for (const match of matches) {
+      const accounts = new Set<string>();
+      try {
+        const logsResponse = await fetch(`https://explorer.whitechain.io/api/v2/addresses/${match.proxy}/logs`);
+        if (logsResponse.ok) {
+          const logsData: any = await logsResponse.json();
+          for (const item of (logsData.items || [])) {
+            const topics: string[] = item.topics || item.raw_log?.topics || [];
+            if (topics[0]?.toLowerCase() === roleGrantedTopic.toLowerCase() &&
+                topics[1]?.toLowerCase() === relayerRole.toLowerCase() &&
+                topics[2]) {
+              accounts.add(getAddress("0x" + topics[2].slice(-40)));
+            }
+          }
+        }
+      } catch {}
+      roleMembers.set(match.proxy.toLowerCase(), [...accounts]);
+    }
+
+    const sharedMapperPairs: any[] = [];
+    for (let i = 0; i < matches.length; i++) {
+      for (let j = i + 1; j < matches.length; j++) {
+        if (matches[i].mapper.toLowerCase() !== matches[j].mapper.toLowerCase()) continue;
+        const left = roleMembers.get(matches[i].proxy.toLowerCase()) || [];
+        const right = roleMembers.get(matches[j].proxy.toLowerCase()) || [];
+        const overlap = left.filter(a => right.some(b => b.toLowerCase() === a.toLowerCase()));
+        sharedMapperPairs.push({
+          proxyA: matches[i].proxy,
+          proxyB: matches[j].proxy,
+          sharedMapper: matches[i].mapper,
+          relayerRoleMembersFoundA: left.length,
+          relayerRoleMembersFoundB: right.length,
+          commonRelayerAccounts: overlap
+        });
+      }
+    }
+    console.log("H2B_SHARED_MAPPER_PAIRS " + JSON.stringify(sharedMapperPairs));
+
+    for (const match of matches.filter(m => sharedMapperPairs.some(p => p.proxyA === m.proxy || p.proxyB === m.proxy))) {
+      try {
+        const contractResponse = await fetch(`https://explorer.whitechain.io/api/v2/smart-contracts/${match.implementation}`);
+        if (contractResponse.ok) {
+          const contractData: any = await contractResponse.json();
+          const source = typeof contractData.source_code === "string" ? contractData.source_code : "";
+          console.log("H2B_IMPLEMENTATION_SOURCE " + JSON.stringify({
+            implementation: match.implementation,
+            name: contractData.name,
+            compilerVersion: contractData.compiler_version,
+            sourceLength: source.length,
+            sourceHasValidateECDSA: source.includes("_validateECDSA"),
+            sourceHasAddressThis: source.includes("address(this)"),
+            sourceHasBlockChainId: source.includes("block.chainid")
+          }));
+        } else {
+          console.log("H2B_IMPLEMENTATION_SOURCE_STATUS " + match.implementation + " " + contractResponse.status);
+        }
+      } catch (error:any) {
+        console.log("H2B_IMPLEMENTATION_SOURCE_ERROR " + match.implementation + " " + error.message);
+      }
+    }
   } catch (error:any) {
     console.log("H2B_PROXY_SEARCH_ERROR " + error.message);
   }
