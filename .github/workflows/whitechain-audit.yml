@@ -28,7 +28,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
           cache-dependency-path: ether/package.json
 
@@ -37,9 +37,9 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ether/node_modules
-          key: ubuntu-latest-node20-${{ hashFiles('ether/package.json') }}
+          key: ubuntu-latest-node22-${{ hashFiles('ether/package.json') }}
           restore-keys: |
-            ubuntu-latest-node20-
+            ubuntu-latest-node22-
 
       - name: Install dependencies on cache miss
         if: steps.node-modules-cache.outputs.cache-hit != 'true'
