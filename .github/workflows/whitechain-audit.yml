@@ -54,6 +54,11 @@ jobs:
       - name: Run existing bridge and mapper regression tests
         run: npm test
 
+      - name: Enumerate live Whitechain bridge mappings (read-only)
+        run: npx ts-node scripts/audit/live-enumeration.ts
+        env:
+          WHITECHAIN_RPC_PROVIDER: https://rpc.whitechain.io
+
       - name: Upload audit outputs
         if: always()
         uses: actions/upload-artifact@v4
