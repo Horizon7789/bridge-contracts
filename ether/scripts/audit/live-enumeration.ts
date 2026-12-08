@@ -82,34 +82,48 @@ async function main() {
   console.log("H2A_CHECK_LIMITATION " + (maps.some(m=>m.isCoin===null) ? "deployed Mapper ABI has no isCoin field; coin/token collision test cannot be inferred from this version's mapInfo" : "complete"));
 
 
-  // Inspect explorer-indexed ERC1967 proxies for additional deployments of this Bridge.
+  // Inspect explorer-indexed Bridge contracts and ERC1967 proxies for additional deployments.
   try {
-    const response = await fetch("https://explorer.whitechain.io/api/v2/search?q=ERC1967Proxy");
-    if (response.ok) {
-      const data: any = await response.json();
-      const candidates = (data.items || [])
-        .filter((item: any) => item.type === "contract" && item.address_hash)
-        .map((item: any) => getAddress(item.address_hash));
-      const matches: any[] = [];
-      for (const candidate of [...new Set(candidates)]) {
-        const slot = await provider.getStorage(candidate, IMPLEMENTATION_SLOT);
-        const impl = implementationAddress(slot);
-        if (!impl) continue;
-        try {
-          const mapperData = await provider.call({ to: candidate, data: bridgeAbi.encodeFunctionData("Mapper") });
-          const [candidateMapper] = bridgeAbi.decodeFunctionResult("Mapper", mapperData);
-          const cm = getAddress(candidateMapper);
-          const code = await provider.getCode(cm);
-          if (code === "0x") continue;
-          const countData = await provider.call({ to: cm, data: mapperAbi.encodeFunctionData("mapCounter") });
-          const [count] = mapperAbi.decodeFunctionResult("mapCounter", countData);
-          matches.push({ proxy: candidate, implementation: impl, mapper: cm, mapCounter: count.toString(), sameMapperAsPrimary: cm.toLowerCase() === mapper.toLowerCase() });
-        } catch {}
+    const candidateAddresses: string[] = [];
+    for (const q of ["Bridge", "ERC1967Proxy"]) {
+      const response = await fetch("https://explorer.whitechain.io/api/v2/search?q=" + encodeURIComponent(q));
+      if (!response.ok) {
+        console.log("H2B_PROXY_SEARCH_STATUS " + q + " " + response.status);
+        continue;
       }
-      console.log("H2B_BRIDGE_PROXY_CANDIDATES " + JSON.stringify(matches));
-    } else {
-      console.log("H2B_PROXY_SEARCH_STATUS " + response.status);
+      const data: any = await response.json();
+      for (const item of (data.items || [])) {
+        if (item.type === "contract" && typeof item.address_hash === "string") {
+          candidateAddresses.push(getAddress(item.address_hash));
+        }
+      }
     }
+
+    const matches: any[] = [];
+    const uniqueCandidates: string[] = Array.from(new Set<string>(candidateAddresses));
+    for (const candidate of uniqueCandidates) {
+      const slot = await provider.getStorage(candidate, IMPLEMENTATION_SLOT);
+      const impl = implementationAddress(slot);
+      if (!impl) continue;
+      try {
+        const mapperData = await provider.call({ to: candidate, data: bridgeAbi.encodeFunctionData("Mapper") });
+        const [candidateMapper] = bridgeAbi.decodeFunctionResult("Mapper", mapperData);
+        const cm = getAddress(String(candidateMapper));
+        const code = await provider.getCode(cm);
+        if (code === "0x") continue;
+        const countData = await provider.call({ to: cm, data: mapperAbi.encodeFunctionData("mapCounter") });
+        const [count] = mapperAbi.decodeFunctionResult("mapCounter", countData);
+        matches.push({
+          proxy: candidate,
+          implementation: impl,
+          mapper: cm,
+          mapCounter: count.toString(),
+          sameMapperAsPrimary: cm.toLowerCase() === mapper.toLowerCase(),
+          sameImplementationAsPrimary: impl.toLowerCase() === implementationAddress(bridgeImplRaw)?.toLowerCase()
+        });
+      } catch {}
+    }
+    console.log("H2B_BRIDGE_PROXY_CANDIDATES " + JSON.stringify(matches));
   } catch (error:any) {
     console.log("H2B_PROXY_SEARCH_ERROR " + error.message);
   }
