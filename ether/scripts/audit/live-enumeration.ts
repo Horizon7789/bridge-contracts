@@ -134,6 +134,13 @@ async function main() {
         const logsResponse = await fetch(`https://explorer.whitechain.io/api/v2/addresses/${match.proxy}/logs`);
         if (logsResponse.ok) {
           const logsData: any = await logsResponse.json();
+          console.log("H2B_ROLE_LOGS_META " + JSON.stringify({
+            proxy: match.proxy,
+            status: logsResponse.status,
+            keys: Object.keys(logsData),
+            itemCount: (logsData.items || []).length,
+            firstItem: (logsData.items || [])[0] || null
+          }));
           for (const item of (logsData.items || [])) {
             const topics: string[] = item.topics || item.raw_log?.topics || [];
             if (topics[0]?.toLowerCase() === roleGrantedTopic.toLowerCase() &&
@@ -179,7 +186,11 @@ async function main() {
             sourceLength: source.length,
             sourceHasValidateECDSA: source.includes("_validateECDSA"),
             sourceHasAddressThis: source.includes("address(this)"),
-            sourceHasBlockChainId: source.includes("block.chainid")
+            sourceHasBlockChainId: source.includes("block.chainid"),
+            validateECDSAExcerpt: (() => {
+              const at = source.indexOf("_validateECDSA");
+              return at >= 0 ? source.slice(at, at + 1800) : "not found";
+            })()
           }));
         } else {
           console.log("H2B_IMPLEMENTATION_SOURCE_STATUS " + match.implementation + " " + contractResponse.status);
