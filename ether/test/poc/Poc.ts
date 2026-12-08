@@ -127,6 +127,20 @@ describe("PoC: Whitechain bridge replay and signature binding", function () {
     const amount = 50n;
     const gasAmount = 0n;
     const signature = await relayerSign(user.address, toAddress, tokenMapId, gasAmount, amount);
+    const mapInfo = await mapper.mapInfo(tokenMapId);
+    const replayHash = hre.ethers.solidityPackedKeccak256(
+      ["address", "bytes32", "bytes32", "uint256", "uint256", "uint256", "uint256", "uint64", "bytes32"],
+      [
+        user.address, toAddress, mapInfo.targetTokenAddress, gasAmount, amount,
+        mapInfo.originChainId, mapInfo.targetChainId, signature.deadline, signature.salt,
+      ]
+    );
+    const relayerRole = hre.ethers.id("RELAYER_ROLE");
+
+    expect(await bridge.hasRole(relayerRole, relayer.address)).to.equal(true);
+    expect(await bridge2.hasRole(relayerRole, relayer.address)).to.equal(true);
+    expect(await bridge.usedHashes(replayHash)).to.equal(false);
+    expect(await bridge2.usedHashes(replayHash)).to.equal(false);
 
     await worthlessOriginToken.transfer(user.address, amount * 2n);
     await worthlessOriginToken.connect(user).approve(await bridge.getAddress(), amount);
@@ -134,7 +148,13 @@ describe("PoC: Whitechain bridge replay and signature binding", function () {
 
     const params = { bridgeParams: { mapId: tokenMapId, amount, toAddress }, ECDSAParams: signature };
     await bridge.connect(user).bridgeTokens(params);
+    expect(await bridge.usedHashes(replayHash)).to.equal(true);
+    expect(await bridge2.usedHashes(replayHash)).to.equal(false);
+
+    // The second proxy has independent replay-protection storage and accepts the same signature.
     await bridge2.connect(user).bridgeTokens(params);
+    expect(await bridge2.usedHashes(replayHash)).to.equal(true);
+    expect(await worthlessOriginToken.balanceOf(await bridge.getAddress())).to.equal(amount);
     expect(await worthlessOriginToken.balanceOf(await bridge2.getAddress())).to.equal(amount);
   });
 });
