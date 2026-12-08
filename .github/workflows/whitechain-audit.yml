@@ -49,7 +49,7 @@ jobs:
         run: npx hardhat compile
 
       - name: Run supplied PoCs
-        run: npx hardhat test test/poc/Poc.ts
+        run: npx hardhat test test/poc/Poc.ts test/poc/Poc4.ts
 
       - name: Run existing bridge and mapper regression tests
         run: npm test
