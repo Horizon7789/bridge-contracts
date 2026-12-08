@@ -59,6 +59,11 @@ jobs:
         env:
           WHITECHAIN_RPC_PROVIDER: https://rpc.whitechain.io
 
+      - name: Audit live relayer memberships and per-token limits (read-only)
+        run: npx ts-node scripts/audit/live-relayer-audit.ts
+        env:
+          WHITECHAIN_RPC_PROVIDER: https://rpc.whitechain.io
+
       - name: Upload audit outputs
         if: always()
         uses: actions/upload-artifact@v4
