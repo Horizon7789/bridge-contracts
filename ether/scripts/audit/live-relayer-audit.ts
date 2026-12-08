@@ -18,27 +18,49 @@ const revoked = id("RoleRevoked(bytes32,address,address)");
 const addr = (x:string) => getAddress("0x"+x.slice(-40));
 const impl = (x:string) => { const a="0x"+x.slice(-40); return /^0x0{40}$/i.test(a)?null:getAddress(a); };
 
-async function allRoleLogs(proxy:string) {
-  const accounts = new Set<string>();
-  let params:any = null, pages=0;
-  do {
-    const u = new URL(`https://explorer.whitechain.io/api/v2/addresses/${proxy}/logs`);
-    if (params) for (const [k,v] of Object.entries(params)) u.searchParams.set(k,String(v));
-    const res = await fetch(u.toString());
-    if (!res.ok) throw new Error(`logs ${proxy}: HTTP ${res.status}`);
-    const data:any = await res.json();
-    for (const x of data.items || []) {
-      const t:string[] = x.topics || x.raw_log?.topics || [];
-      if (t[1]?.toLowerCase() !== role.toLowerCase() || !t[2]) continue;
-      const a=addr(t[2]);
-      if (t[0]?.toLowerCase()===granted.toLowerCase()) accounts.add(a);
-      if (t[0]?.toLowerCase()===revoked.toLowerCase()) accounts.delete(a);
+async function allRoleLogs(proxy:string, provider:JsonRpcProvider, latestBlock:number) {
+  // Use the node's eth_getLogs directly. The explorer address-log endpoint did
+  // not reliably expose the complete event history for these proxies.
+  const byBlock = new Map<string, {account:string, granted:boolean, block:number, index:number}>();
+  let fromBlock=0, chunk=25000, requests=0;
+  while(fromBlock<=latestBlock) {
+    const toBlock=Math.min(latestBlock,fromBlock+chunk-1);
+    try {
+      const logs=await provider.getLogs({
+        address:proxy,
+        topics:[[granted,revoked],role],
+        fromBlock,
+        toBlock
+      });
+      requests++;
+      for(const log of logs) {
+        const account=addr(log.topics[2]);
+        byBlock.set(`${log.blockNumber}:${log.index}`, {
+          account,
+          granted:log.topics[0].toLowerCase()===granted.toLowerCase(),
+          block:log.blockNumber,
+          index:log.index
+        });
+      }
+      fromBlock=toBlock+1;
+    } catch(e:any) {
+      if(chunk<=128) throw new Error(`eth_getLogs failed at ${fromBlock}-${toBlock}: ${e.message}`);
+      chunk=Math.max(128,Math.floor(chunk/2));
     }
-    params=data.next_page_params || null;
-    pages++;
-    if (pages>200) throw new Error("Role log pagination exceeded 200 pages for "+proxy);
-  } while(params);
-  return {accounts:[...accounts],pages};
+  }
+  const events=[...byBlock.values()].sort((a,b)=>a.block-b.block||a.index-b.index);
+  const accounts=new Set<string>();
+  for(const event of events) {
+    if(event.granted) accounts.add(event.account);
+    else accounts.delete(event.account);
+  }
+  return {
+    accounts:[...accounts],
+    eventCount:events.length,
+    grantCount:events.filter(x=>x.granted).length,
+    revokeCount:events.filter(x=>!x.granted).length,
+    rpcLogRequests:requests
+  };
 }
 
 async function main() {
@@ -56,6 +78,7 @@ async function main() {
     const d:any=await r.json();
     for(const x of d.items||[]) if(x.is_smart_contract_address && x.address_hash) addresses.add(getAddress(x.address_hash));
   }
+  const latestBlock=await p.getBlockNumber();
   const results:any[]=[];
   for(const proxy of addresses) {
     try {
@@ -73,7 +96,7 @@ async function main() {
         const v=words===9?mapper.decodeFunctionResult("mapInfo",raw):null;
         if(v && v[7]) maps.push({mapId:i.toString(),token:String(v[5]),originChainId:String(v[0]),targetChainId:String(v[1])});
       }
-      const {accounts,pages}=await allRoleLogs(proxy);
+      const {accounts,eventCount,grantCount,revokeCount,rpcLogRequests}=await allRoleLogs(proxy,p,latestBlock);
       const active:any[]=[];
       for(const a of accounts){
         const [yes]=bridge.decodeFunctionResult("hasRole",await p.call({to:proxy,data:bridge.encodeFunctionData("hasRole",[role,a])}));
@@ -86,9 +109,9 @@ async function main() {
         }
         active.push({address:a,limits});
       }
-      results.push({proxy,implementation,mapper:mapperAddressC,mapCounter:String(count),activeRelayers:active,roleEventPages:pages});
+      results.push({proxy,implementation,mapper:mapperAddressC,mapCounter:String(count),activeRelayers:active,roleEventCount:eventCount,roleGrantCount:grantCount,roleRevokeCount:revokeCount,rpcLogRequests});
     } catch(e:any) { results.push({proxy,error:e.message}); }
   }
-  console.log("LIVE_RELAYER_AUDIT "+JSON.stringify({chainId:"1875",results},null,2));
+  console.log("LIVE_RELAYER_AUDIT "+JSON.stringify({chainId:"1875",latestBlock,results},null,2));
 }
 main().catch(e=>{console.error(e);process.exitCode=1;});
