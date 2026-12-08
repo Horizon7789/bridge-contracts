@@ -3,7 +3,11 @@ import { JsonRpcProvider, Interface, getAddress, id, keccak256 } from "ethers";
 const RPC = process.env.WHITECHAIN_RPC_PROVIDER || "https://rpc.whitechain.io";
 const BRIDGE = getAddress("0x75322502Aef193dab7b18ddD2033fd2450Ef965e");
 const IMPLEMENTATION_SLOT = "0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc";
-const bridgeAbi = new Interface(["function Mapper() view returns (address)"]);
+const bridgeAbi = new Interface([
+  "function Mapper() view returns (address)",
+  "function owner() view returns (address)",
+  "function hasRole(bytes32,address) view returns (bool)"
+]);
 const mapperAbi = new Interface([
   "function mapCounter() view returns (uint256)",
   "function mapInfo(uint256) view returns (uint256,uint256,uint8,uint8,bytes32,bytes32,bool,bool,bool)",
@@ -173,19 +177,20 @@ async function main() {
     }
     console.log("H2B_SHARED_MAPPER_PAIRS " + JSON.stringify(sharedMapperPairs));
 
+    const sharedPairOwners = new Map<string, string | null>();
     for (const match of matches.filter(m => sharedMapperPairs.some(p => p.proxyA === m.proxy || p.proxyB === m.proxy))) {
-      const relayerRole = id("RELAYER_ROLE");
       let owner: string | null = null;
-      let hasRole = false;
+      let zeroAddressHasRelayerRole: boolean | null = null;
       try {
         const ownerData = await provider.call({ to: match.proxy, data: bridgeAbi.encodeFunctionData("owner") });
         [owner] = bridgeAbi.decodeFunctionResult("owner", ownerData);
-        const roleData = await provider.call({ to: match.proxy, data: bridgeAbi.encodeFunctionData("hasRole", [relayerRole, "0x0000000000000000000000000000000000000000"]) });
-        [hasRole] = bridgeAbi.decodeFunctionResult("hasRole", roleData);
+        const roleData = await provider.call({ to: match.proxy, data: bridgeAbi.encodeFunctionData("hasRole", [id("RELAYER_ROLE"), "0x0000000000000000000000000000000000000000"]) });
+        [zeroAddressHasRelayerRole] = bridgeAbi.decodeFunctionResult("hasRole", roleData);
       } catch (error:any) {
         console.log("H2B_ACCESS_CONTROL_READ_ERROR " + match.proxy + " " + error.message);
       }
-      console.log("H2B_PROXY_AUTH " + JSON.stringify({ proxy: match.proxy, owner, zeroAddressHasRelayerRole: hasRole }));
+      sharedPairOwners.set(match.proxy.toLowerCase(), owner);
+      console.log("H2B_PROXY_AUTH " + JSON.stringify({ proxy: match.proxy, owner, zeroAddressHasRelayerRole }));
       const implementationCode = await provider.getCode(match.implementation);
       let addressData: any = null;
       try {
@@ -199,6 +204,15 @@ async function main() {
         explorerTxCount: addressData?.transactions_count ?? null,
         explorerCoinBalance: addressData?.coin_balance ?? null,
         creationTxHash: addressData?.creation_tx_hash ?? null
+      }));
+    }
+    for (const pair of sharedMapperPairs) {
+      const ownerA = sharedPairOwners.get(pair.proxyA.toLowerCase()) || null;
+      const ownerB = sharedPairOwners.get(pair.proxyB.toLowerCase()) || null;
+      console.log("H2B_OWNER_COMPARISON " + JSON.stringify({
+        proxyA: pair.proxyA, proxyB: pair.proxyB,
+        ownerA, ownerB,
+        sameOwner: ownerA !== null && ownerB !== null && ownerA.toLowerCase() === ownerB.toLowerCase()
       }));
     }
 
