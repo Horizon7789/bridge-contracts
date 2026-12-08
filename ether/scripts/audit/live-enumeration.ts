@@ -174,6 +174,18 @@ async function main() {
     console.log("H2B_SHARED_MAPPER_PAIRS " + JSON.stringify(sharedMapperPairs));
 
     for (const match of matches.filter(m => sharedMapperPairs.some(p => p.proxyA === m.proxy || p.proxyB === m.proxy))) {
+      const relayerRole = id("RELAYER_ROLE");
+      let owner: string | null = null;
+      let hasRole = false;
+      try {
+        const ownerData = await provider.call({ to: match.proxy, data: bridgeAbi.encodeFunctionData("owner") });
+        [owner] = bridgeAbi.decodeFunctionResult("owner", ownerData);
+        const roleData = await provider.call({ to: match.proxy, data: bridgeAbi.encodeFunctionData("hasRole", [relayerRole, "0x0000000000000000000000000000000000000000"]) });
+        [hasRole] = bridgeAbi.decodeFunctionResult("hasRole", roleData);
+      } catch (error:any) {
+        console.log("H2B_ACCESS_CONTROL_READ_ERROR " + match.proxy + " " + error.message);
+      }
+      console.log("H2B_PROXY_AUTH " + JSON.stringify({ proxy: match.proxy, owner, zeroAddressHasRelayerRole: hasRole }));
       const implementationCode = await provider.getCode(match.implementation);
       let addressData: any = null;
       try {
